@@ -18,7 +18,6 @@ if (!$query) {
     die("Query gagal: " . mysqli_error($conn));
 }
 ?>
-
 <!DOCTYPE html>
 <html lang="id">
 <head>
@@ -26,117 +25,21 @@ if (!$query) {
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Data Aset - Peminjaman Kampus</title>
     <link rel="stylesheet" href="../assets/css/style.css">
-    <style>
-        body {
-            display: block;
-            background: #f1f5f9;
-        }
-
-        .sidebar {
-            position: fixed;
-            width: 240px;
-            height: 100vh;
-            background: #17365d;
-            padding: 28px 20px;
-        }
-
-        .sidebar h2 {
-            color: white;
-            font-size: 19px;
-            margin-bottom: 35px;
-        }
-
-        .sidebar a {
-            display: block;
-            color: white;
-            text-decoration: none;
-            padding: 13px;
-            border-radius: 7px;
-            margin-bottom: 8px;
-        }
-
-        .sidebar a:hover {
-            background: #294e78;
-        }
-
-        .main {
-            margin-left: 240px;
-            padding: 35px;
-        }
-
-        .main h1 {
-            color: #17365d;
-            margin-bottom: 10px;
-        }
-
-        .table-card {
-            background: white;
-            padding: 24px;
-            border-radius: 12px;
-            margin-top: 25px;
-            overflow-x: auto;
-        }
-
-        table {
-            width: 100%;
-            border-collapse: collapse;
-            margin-top: 20px;
-            min-width: 750px;
-        }
-
-        th, td {
-            padding: 13px;
-            border-bottom: 1px solid #e2e8f0;
-            text-align: left;
-            font-size: 13px;
-        }
-
-        th {
-            background: #f8fafc;
-            color: #17365d;
-        }
-
-        .tersedia {
-            color: #15803d;
-            font-weight: bold;
-        }
-
-        .habis {
-            color: #dc2626;
-            font-weight: bold;
-        }
-
-        @media(max-width: 700px) {
-            .sidebar {
-                position: static;
-                width: 100%;
-                height: auto;
-            }
-
-            .main {
-                margin-left: 0;
-                padding: 20px;
-            }
-        }
-    </style>
 </head>
 <body>
 
-<aside class="sidebar">
-    <h2>Peminjaman Kampus</h2>
-    <a href="dashboard.php">Dashboard</a>
-    <a href="data.php">Data Aset</a>
-    <a href="proses_peminjaman.php">Peminjaman</a>
-    <a href="laporan.php">Laporan</a>
-    <a href="../auth/logout.php">Logout</a>
-</aside>
+<?php include "../includes/sidebar.php"; ?>
 
 <main class="main">
-    <h1>Data Aset Kampus</h1>
-    <p>Daftar ruangan dan fasilitas yang tersedia untuk dipinjam.</p>
+    <div class="page-header">
+        <h1>Data Aset Kampus</h1>
+        <p>Daftar ruangan dan fasilitas yang tersedia untuk dipinjam.</p>
+    </div>
 
-    <section class="table-card">
-        <h3>Daftar Aset</h3>
+    <section class="card">
+        <div class="card-header">
+            <h3>Daftar Aset</h3>
+        </div>
 
         <table>
             <thead>
@@ -151,20 +54,22 @@ if (!$query) {
                     <th>Tersedia</th>
                 </tr>
             </thead>
-
             <tbody>
-                <?php $no = 1; ?>
-                <?php while ($aset = mysqli_fetch_assoc($query)): ?>
+                <?php $no = 1; while ($aset = mysqli_fetch_assoc($query)): ?>
                 <tr>
                     <td><?= $no++ ?></td>
-                    <td><?= htmlspecialchars($aset['kode_aset']) ?></td>
+                    <td><strong><?= htmlspecialchars($aset['kode_aset']) ?></strong></td>
                     <td><?= htmlspecialchars($aset['nama_aset']) ?></td>
                     <td><?= htmlspecialchars($aset['nama_kategori']) ?></td>
                     <td><?= htmlspecialchars($aset['tipe_aset']) ?></td>
                     <td><?= htmlspecialchars($aset['lokasi']) ?></td>
                     <td><?= $aset['jumlah_total'] ?></td>
-                    <td class="<?= $aset['jumlah_tersedia'] > 0 ? 'tersedia' : 'habis' ?>">
-                        <?= $aset['jumlah_tersedia'] ?>
+                    <td>
+                        <?php if ($aset['jumlah_tersedia'] > 0): ?>
+                            <span class="badge badge-disetujui"><?= $aset['jumlah_tersedia'] ?> Unit</span>
+                        <?php else: ?>
+                            <span class="badge badge-ditolak">Habis</span>
+                        <?php endif; ?>
                     </td>
                 </tr>
                 <?php endwhile; ?>
