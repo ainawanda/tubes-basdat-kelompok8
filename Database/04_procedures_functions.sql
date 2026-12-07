@@ -1,4 +1,47 @@
+
+USE sistem_peminjaman;
+
 DELIMITER //
+
+-- =========================================
+-- FUNCTION 1: Mengecek ketersediaan aset
+-- =========================================
+
+DROP FUNCTION IF EXISTS fn_status_ketersediaan_aset//
+
+CREATE FUNCTION fn_status_ketersediaan_aset(
+    p_id_aset INT
+)
+RETURNS VARCHAR(30)
+NOT DETERMINISTIC
+READS SQL DATA
+BEGIN
+    DECLARE v_stok INT DEFAULT NULL;
+    DECLARE v_status VARCHAR(30);
+
+    DECLARE CONTINUE HANDLER FOR NOT FOUND
+        SET v_stok = NULL;
+
+    SELECT jumlah_tersedia
+    INTO v_stok
+    FROM aset
+    WHERE id_aset = p_id_aset;
+
+    IF v_stok IS NULL THEN
+        SET v_status = 'Aset tidak ditemukan';
+    ELSEIF v_stok > 0 THEN
+        SET v_status = 'Tersedia';
+    ELSE
+        SET v_status = 'Tidak tersedia';
+    END IF;
+
+    RETURN v_status;
+END//
+
+
+-- =========================================
+-- FUNCTION 2: Menghitung peminjaman pengguna
+-- =========================================
 
 DROP FUNCTION IF EXISTS fn_total_peminjaman_user//
 
@@ -6,6 +49,7 @@ CREATE FUNCTION fn_total_peminjaman_user(
     p_id_pengguna INT
 )
 RETURNS INT
+NOT DETERMINISTIC
 READS SQL DATA
 BEGIN
     DECLARE v_total INT DEFAULT 0;
@@ -13,40 +57,15 @@ BEGIN
     SELECT COUNT(*)
     INTO v_total
     FROM peminjaman
-    WHERE id_pengguna = p_id_pengguna
-      AND status <> 'ditolak';
+    WHERE id_pengguna = p_id_pengguna;
 
     RETURN v_total;
 END//
 
 
-DROP FUNCTION IF EXISTS fn_status_ketersediaan_aset//
-
-CREATE FUNCTION fn_status_ketersediaan_aset(
-    p_id_aset INT
-)
-RETURNS VARCHAR(100)
-READS SQL DATA
-BEGIN
-    DECLARE v_tersedia INT DEFAULT NULL;
-    DECLARE v_total INT DEFAULT NULL;
-    DECLARE CONTINUE HANDLER FOR NOT FOUND
-        SET v_tersedia = NULL;
-
-    SELECT jumlah_tersedia, jumlah_total
-    INTO v_tersedia, v_total
-    FROM aset
-    WHERE id_aset = p_id_aset;
-
-    IF v_tersedia IS NULL THEN
-        RETURN 'Aset tidak ditemukan';
-    ELSEIF v_tersedia > 0 THEN
-        RETURN CONCAT('Tersedia (', v_tersedia, '/', v_total, ' unit)');
-    ELSE
-        RETURN 'Stok Habis';
-    END IF;
-END//
-
+-- =========================================
+-- FUNCTION 3: Menghitung denda keterlambatan
+-- =========================================
 
 DROP FUNCTION IF EXISTS fn_hitung_denda//
 
@@ -55,35 +74,40 @@ CREATE FUNCTION fn_hitung_denda(
     p_tanggal_kembali DATETIME
 )
 RETURNS DECIMAL(10,2)
+NOT DETERMINISTIC
 READS SQL DATA
 BEGIN
-    DECLARE v_denda DECIMAL(10,2) DEFAULT 0;
+    DECLARE v_total_denda DECIMAL(10,2) DEFAULT 0;
 
     SELECT COALESCE(
         SUM(
             GREATEST(
                 DATEDIFF(
                     DATE(p_tanggal_kembali),
-                    DATE(p.tanggal_selesai)
+                    p.tanggal_selesai
                 ),
                 0
-            ) * k.denda_terlambat * dp.jumlah
+            ) * ka.denda_terlambat * dp.jumlah
         ),
         0
     )
-    INTO v_denda
+    INTO v_total_denda
     FROM peminjaman p
     JOIN detail_peminjaman dp
         ON p.id_peminjaman = dp.id_peminjaman
     JOIN aset a
         ON dp.id_aset = a.id_aset
-    JOIN kategori_aset k
-        ON a.id_kategori = k.id_kategori
+    JOIN kategori_aset ka
+        ON a.id_kategori = ka.id_kategori
     WHERE p.id_peminjaman = p_id_peminjaman;
 
-    RETURN v_denda;
+    RETURN v_total_denda;
 END//
 
+
+-- =========================================
+-- PROCEDURE 1: Menyetujui peminjaman
+-- =========================================
 
 DROP PROCEDURE IF EXISTS sp_setujui_peminjaman//
 
@@ -93,8 +117,8 @@ CREATE PROCEDURE sp_setujui_peminjaman(
 )
 BEGIN
     DECLARE v_status VARCHAR(20);
-    DECLARE v_ada INT DEFAULT 0;
-    DECLARE v_stok_kurang INT DEFAULT 0;
+    DECLARE v_jumlah_detail INT DEFAULT 0;
+    DECLARE v_jumlah_valid INT DEFAULT 0;
 
     DECLARE EXIT HANDLER FOR SQLEXCEPTION
     BEGIN
@@ -104,61 +128,40 @@ BEGIN
 
     START TRANSACTION;
 
-    SELECT COUNT(*)
-    INTO v_ada
-    FROM peminjaman
-    WHERE id_peminjaman = p_id_peminjaman;
-
-    IF v_ada = 0 THEN
-        SIGNAL SQLSTATE '45000'
-        SET MESSAGE_TEXT = 'Peminjaman tidak ditemukan';
-    END IF;
-
     SELECT status
     INTO v_status
     FROM peminjaman
     WHERE id_peminjaman = p_id_peminjaman
     FOR UPDATE;
 
-    IF v_status <> 'diajukan' THEN
+    IF v_status IS NULL OR v_status <> 'diajukan' THEN
         SIGNAL SQLSTATE '45000'
-        SET MESSAGE_TEXT = 'Peminjaman tidak dapat disetujui';
+        SET MESSAGE_TEXT = 'Peminjaman tidak ditemukan atau sudah diproses';
     END IF;
 
     SELECT COUNT(*)
-    INTO v_ada
+    INTO v_jumlah_detail
     FROM detail_peminjaman
     WHERE id_peminjaman = p_id_peminjaman;
 
-    IF v_ada = 0 THEN
-        SIGNAL SQLSTATE '45000'
-        SET MESSAGE_TEXT = 'Detail peminjaman belum tersedia';
-    END IF;
-
     SELECT COUNT(*)
-    INTO v_stok_kurang
-    FROM (
-        SELECT id_aset, SUM(jumlah) AS total_pinjam
-        FROM detail_peminjaman
-        WHERE id_peminjaman = p_id_peminjaman
-        GROUP BY id_aset
-    ) AS d
-    JOIN aset a ON a.id_aset = d.id_aset
-    WHERE a.jumlah_tersedia < d.total_pinjam;
+    INTO v_jumlah_valid
+    FROM detail_peminjaman dp
+    JOIN aset a
+        ON dp.id_aset = a.id_aset
+    WHERE dp.id_peminjaman = p_id_peminjaman
+      AND a.jumlah_tersedia >= dp.jumlah;
 
-    IF v_stok_kurang > 0 THEN
+    IF v_jumlah_detail = 0 OR v_jumlah_detail <> v_jumlah_valid THEN
         SIGNAL SQLSTATE '45000'
         SET MESSAGE_TEXT = 'Stok aset tidak mencukupi';
     END IF;
 
     UPDATE aset a
-    JOIN (
-        SELECT id_aset, SUM(jumlah) AS total_pinjam
-        FROM detail_peminjaman
-        WHERE id_peminjaman = p_id_peminjaman
-        GROUP BY id_aset
-    ) AS d ON a.id_aset = d.id_aset
-    SET a.jumlah_tersedia = a.jumlah_tersedia - d.total_pinjam;
+    JOIN detail_peminjaman dp
+        ON a.id_aset = dp.id_aset
+    SET a.jumlah_tersedia = a.jumlah_tersedia - dp.jumlah
+    WHERE dp.id_peminjaman = p_id_peminjaman;
 
     UPDATE peminjaman
     SET status = 'disetujui',
@@ -166,12 +169,12 @@ BEGIN
     WHERE id_peminjaman = p_id_peminjaman;
 
     COMMIT;
-
-    SELECT id_peminjaman, status, id_petugas
-    FROM peminjaman
-    WHERE id_peminjaman = p_id_peminjaman;
 END//
 
+
+-- =========================================
+-- PROCEDURE 2: Memproses pengembalian
+-- =========================================
 
 DROP PROCEDURE IF EXISTS sp_proses_pengembalian//
 
@@ -182,7 +185,6 @@ CREATE PROCEDURE sp_proses_pengembalian(
 )
 BEGIN
     DECLARE v_status VARCHAR(20);
-    DECLARE v_ada INT DEFAULT 0;
 
     DECLARE EXIT HANDLER FOR SQLEXCEPTION
     BEGIN
@@ -192,35 +194,15 @@ BEGIN
 
     START TRANSACTION;
 
-    SELECT COUNT(*)
-    INTO v_ada
-    FROM peminjaman
-    WHERE id_peminjaman = p_id_peminjaman;
-
-    IF v_ada = 0 THEN
-        SIGNAL SQLSTATE '45000'
-        SET MESSAGE_TEXT = 'Peminjaman tidak ditemukan';
-    END IF;
-
     SELECT status
     INTO v_status
     FROM peminjaman
     WHERE id_peminjaman = p_id_peminjaman
     FOR UPDATE;
 
-    IF v_status NOT IN ('disetujui', 'dipinjam') THEN
+    IF v_status IS NULL OR v_status NOT IN ('disetujui', 'dipinjam') THEN
         SIGNAL SQLSTATE '45000'
-        SET MESSAGE_TEXT = 'Status peminjaman tidak dapat dikembalikan';
-    END IF;
-
-    SELECT COUNT(*)
-    INTO v_ada
-    FROM pengembalian
-    WHERE id_peminjaman = p_id_peminjaman;
-
-    IF v_ada > 0 THEN
-        SIGNAL SQLSTATE '45000'
-        SET MESSAGE_TEXT = 'Peminjaman sudah dikembalikan';
+        SET MESSAGE_TEXT = 'Peminjaman tidak dapat diproses untuk pengembalian';
     END IF;
 
     INSERT INTO pengembalian (
@@ -237,43 +219,44 @@ BEGIN
     );
 
     COMMIT;
-
-    SELECT id_pengembalian, id_peminjaman, tanggal_kembali, denda
-    FROM pengembalian
-    WHERE id_peminjaman = p_id_peminjaman;
 END//
 
+
+-- =========================================
+-- PROCEDURE 3: Menampilkan riwayat peminjaman
+-- =========================================
 
 DROP PROCEDURE IF EXISTS sp_riwayat_peminjaman_user//
 
 CREATE PROCEDURE sp_riwayat_peminjaman_user(
-    IN p_nim_nip VARCHAR(30)
+    IN p_id_pengguna INT
 )
 BEGIN
     SELECT
-        pg.nim_nip,
-        pg.nama AS nama_pengguna,
         p.id_peminjaman,
         p.keperluan,
         p.tanggal_pengajuan,
         p.tanggal_digunakan,
         p.tanggal_selesai,
         p.status,
-        a.nama_aset,
-        dp.jumlah,
-        peng.tanggal_kembali,
-        peng.denda
-    FROM pengguna pg
-    JOIN peminjaman p
-        ON pg.id_pengguna = p.id_pengguna
-    JOIN detail_peminjaman dp
+        GROUP_CONCAT(
+            CONCAT(a.nama_aset, ' (', dp.jumlah, ')')
+            SEPARATOR ', '
+        ) AS daftar_aset
+    FROM peminjaman p
+    LEFT JOIN detail_peminjaman dp
         ON p.id_peminjaman = dp.id_peminjaman
-    JOIN aset a
+    LEFT JOIN aset a
         ON dp.id_aset = a.id_aset
-    LEFT JOIN pengembalian peng
-        ON p.id_peminjaman = peng.id_peminjaman
-    WHERE pg.nim_nip = p_nim_nip
-    ORDER BY p.tanggal_pengajuan DESC;
+    WHERE p.id_pengguna = p_id_pengguna
+    GROUP BY
+        p.id_peminjaman,
+        p.keperluan,
+        p.tanggal_pengajuan,
+        p.tanggal_digunakan,
+        p.tanggal_selesai,
+        p.status
+    ORDER BY p.id_peminjaman DESC;
 END//
 
 DELIMITER ;
