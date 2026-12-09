@@ -31,6 +31,9 @@ $role = $_SESSION['role'] ?? '';
             <a href="persetujuan.php" class="<?= $current_page === 'persetujuan.php' ? 'active' : '' ?>">
                 Persetujuan
             </a>
+            <a href="pengembalian.php" class="<?= $current_page === 'pengembalian.php' ? 'active' : '' ?>">
+                Pengembalian
+            </a>
         <?php endif; ?>
 
         <a href="laporan.php" class="<?= $current_page === 'laporan.php' ? 'active' : '' ?>">

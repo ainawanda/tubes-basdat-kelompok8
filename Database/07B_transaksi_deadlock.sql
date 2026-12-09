@@ -13,4 +13,4 @@ UPDATE aset
 SET jumlah_tersedia = jumlah_tersedia - 1 
 WHERE id_aset = 1;
 
-COMMIT;
+COMMIT; 
